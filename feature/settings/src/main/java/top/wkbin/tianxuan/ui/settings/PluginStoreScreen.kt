@@ -82,11 +82,9 @@ fun PluginStoreScreen(
             .sortedWith(
                 when (sort) {
                     StoreSort.POPULAR -> compareByDescending<InstalledRemotePlugin> { it.manifest.permissions.size }
-                        .thenByDescending { it.manifest.version }
-                    StoreSort.STARS -> compareByDescending { it.manifest.stars }
-                        .thenBy { it.manifest.name }
-                    StoreSort.RECENT -> compareByDescending { it.installedAt }
-                    StoreSort.NAME -> compareBy { it.manifest.name.lowercase() }
+                    StoreSort.STARS -> compareByDescending<InstalledRemotePlugin> { it.manifest.stars }
+                    StoreSort.RECENT -> compareByDescending<InstalledRemotePlugin> { it.installedAt }
+                    StoreSort.NAME -> compareBy<InstalledRemotePlugin> { it.manifest.name.lowercase() }
                 },
             )
     }
