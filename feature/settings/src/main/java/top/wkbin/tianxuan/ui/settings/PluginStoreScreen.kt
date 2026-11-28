@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,14 +59,13 @@ private sealed interface StoreState {
 @Composable
 fun PluginStoreScreen(
     onBack: () -> Unit,
-    controller: RemotePluginController = run {
-        val service: top.wkbin.tianxuan.core.plugin.RemotePluginService = koinInject()
-        val store: top.wkbin.tianxuan.core.plugin.RemotePluginStore = koinInject()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        remember { RemotePluginController(service, store, scope) }
-    },
+    controller: RemotePluginController? = null,
 ) {
-    val installed by controller.plugins.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val service: top.wkbin.tianxuan.core.plugin.RemotePluginService = koinInject()
+    val store: top.wkbin.tianxuan.core.plugin.RemotePluginStore = koinInject()
+    val activeController = controller ?: remember { RemotePluginController(service, store, scope) }
+    val installed by activeController.plugins.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(StoreSort.POPULAR) }
     var onlyInstalled by remember { mutableStateOf(false) }
@@ -148,7 +148,7 @@ fun PluginStoreScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(visible, key = { it.manifest.id }) { plugin ->
-                        PluginStoreCard(plugin, onToggle = { on -> controller.toggle(plugin.manifest.id, on) })
+                        PluginStoreCard(plugin, onToggle = { on -> scope.launch { activeController.toggle(plugin.manifest.id, on) } })
                     }
                 }
             }
