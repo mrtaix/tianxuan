@@ -1,6 +1,7 @@
 package top.wkbin.tianxuan.ui.chat
 
 import androidx.lifecycle.ViewModel
+import top.wkbin.tianxuan.harness.btw.BtwQuestionService
 import androidx.lifecycle.viewModelScope
 import top.wkbin.tianxuan.core.tools.AiProfileWriter
 import top.wkbin.tianxuan.core.model.ExecutionMode
@@ -139,26 +140,31 @@ class ChatViewModel(
 
     fun clearBtwAnswer() { _btwAnswer.value = null; _btwLoading.value = false; _btwThread.value = emptyList() }
 
+    /** Câu hỏi /btw đầu tiên: mở dialog ngay rồi mới gọi model. */
+    private fun askBtwFirst(question: String) {
+        val service = btwQuestionService
+        if (service == null) { _btwAnswer.value = "Tính năng /btw chưa sẵn sàng (thiếu dịch vụ)."; return }
+        if (question.isBlank()) { _btwAnswer.value = "Dùng cú pháp: /btw <câu hỏi>"; return }
+        _btwAnswer.value = ""; _btwThread.value = listOf(question to ""); _btwLoading.value = true
+        viewModelScope.launch {
+            val reply = service.ask(currentSessionId.value, question, sessionBoundModel.value?.id)
+            _btwLoading.value = false
+            _btwThread.value = listOf(question to reply.getOrElse { "Lỗi: ${it.message}" })
+        }
+    }
+
     /** Hỏi tiếp trong dialog /btw, dùng đúng model của phiên chat hiện tại. */
     fun askBtwFollowUp(question: String) {
         val service = btwQuestionService ?: return
         val trimmed = question.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank() || _btwLoading.value) return
+        val history = _btwThread.value
+        _btwThread.value = history + (trimmed to "")
+        _btwLoading.value = true
         viewModelScope.launch {
-            _btwLoading.value = true
-            _btwThread.value = _btwThread.value + (trimmed to "")
-            val reply = service.askFollowUp(
-                sessionId = currentSessionId.value,
-                history = _btwThread.value.dropLast(1),
-                question = trimmed,
-                modelId = sessionBoundModel.value?.id,
-            )
+            val reply = service.askFollowUp(currentSessionId.value, history, trimmed, sessionBoundModel.value?.id)
             _btwLoading.value = false
-            reply.onSuccess { answer ->
-                _btwThread.value = _btwThread.value.dropLast(1) + (trimmed to answer)
-            }.onFailure { error ->
-                _btwThread.value = _btwThread.value.dropLast(1) + (trimmed to "Lỗi: ${error.message}")
-            }
+            _btwThread.value = history + (trimmed to reply.getOrElse { "Lỗi: ${it.message}" })
         }
     }
 
@@ -993,16 +999,9 @@ class ChatViewModel(
         val rawText = (customText ?: _input.value).trim()
         if (rawText.isBlank() && imageUrls.isEmpty()) return
         // /btw: câu hỏi phụ — trả lời riêng, không ghi vào lịch sử và không ngắt agent đang chạy.
-        btwQuestionService?.parseQuestion(rawText)?.let { question ->
+        if (rawText.startsWith(BtwQuestionService.COMMAND)) {
             setInput("")
-            viewModelScope.launch {
-                _btwAnswer.value = ""
-                _btwLoading.value = true
-                val reply = btwQuestionService.ask(currentSessionId.value, question, sessionBoundModel.value?.id)
-                _btwLoading.value = false
-                reply.onSuccess { _btwThread.value = listOf(question to it) }
-                _btwAnswer.value = reply.getOrElse { "Không trả lời được câu hỏi phụ: ${it.message}" }
-            }
+            askBtwFirst(rawText.removePrefix(BtwQuestionService.COMMAND).trim())
             return
         }
         WORKFLOW_COMMAND.matchEntire(rawText)?.let { match ->
