@@ -11,6 +11,8 @@ data class RemotePluginManifest(
     val author: String = "",
     val permissions: List<String> = emptyList(),
     val iconName: String = "Extension",
+    /** Số sao của kho (nếu manifest khai báo); dùng để sắp xếp "nhiều sao". */
+    val stars: Int = 0,
     /** Đường dẫn tương đối tới tệp hướng dẫn/prompt mà plugin đóng góp (tùy chọn). */
     val entry: String? = null,
 )

@@ -19,7 +19,7 @@ enum class RuntimeIconName {
     Android, Flutter,
     Github, Qq,
     Bot, Palette, FontSize, Battery, Bug, Update, Extension, Hub, Mount, OpenInNew, Key, Tune,
-    Brain, Sparkles, Vibrate, FolderDownload, Document, SdCard, Server, Compress,
+    Brain, Sparkles, Star, Vibrate, FolderDownload, Document, SdCard, Server, Compress,
     Prompt, Wrench, Model, Network, Community, FolderOpen, Speed, Cable, Admin, Link,
     Reverse, PowerSettingsNew, Visibility, VisibilityOff, Sponsor, Mail,
     GitBranch, GitCommit,
@@ -103,6 +103,7 @@ fun RuntimeIcon(
         RuntimeIconName.Tune -> R.drawable.components_ic_tune
         RuntimeIconName.Brain -> R.drawable.components_ic_brain
         RuntimeIconName.Sparkles -> R.drawable.components_ic_sparkles
+        RuntimeIconName.Star -> R.drawable.components_ic_star
         RuntimeIconName.Vibrate -> R.drawable.components_ic_vibrate
         RuntimeIconName.FolderDownload -> R.drawable.components_ic_folderdownload
         RuntimeIconName.Document -> R.drawable.components_ic_document

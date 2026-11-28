@@ -105,6 +105,8 @@ sealed interface AppDestination : NavKey
 @Serializable data object A2uiPocDestination : AppDestination
 @Serializable data object KnowledgeDestination : AppDestination
 @Serializable data object NewFeaturesDestination : AppDestination
+@Serializable data object BackupRestoreDestination : AppDestination
+@Serializable data object PluginStoreDestination : AppDestination
 @Serializable data object CustomIterationDestination : AppDestination
 @Serializable data class TerminalDestination(val toolId: String = "", val project: String = "") : AppDestination
 @Serializable data object BrowserDestination : AppDestination
@@ -504,6 +506,7 @@ fun TianXuanNavHost(
                         onOpenDistroManagement = { settingsStack.push(LinuxEnvSettingsDestination, DistroManagementDestination) },
                         onOpenStorageMounts = { settingsStack.push(LinuxEnvSettingsDestination, StorageMountSettingsDestination) },
                         onOpenStorageUsage = { settingsStack.push(LinuxEnvSettingsDestination, StorageUsageDestination) },
+                        onOpenBackupRestore = { settingsStack.push(LinuxEnvSettingsDestination, BackupRestoreDestination) },
                         onOpenAppManagement = { settingsStack.push(LinuxEnvSettingsDestination, AppManagementDestination) },
                         onOpenEnvironmentVariables = { settingsStack.push(LinuxEnvSettingsDestination, EnvironmentVariableSettingsDestination) },
                         onOpenSshSettings = { settingsStack.push(LinuxEnvSettingsDestination, SshSettingsDestination) },
@@ -734,16 +737,10 @@ fun TianXuanNavHost(
                     top.wkbin.tianxuan.feature.a2uipoc.A2uiPocScreen(onBack = ::popBack)
                 }
             }
-            entry<KnowledgeDestination> {
-                GuardedEntry(KnowledgeDestination) {
-                    top.wkbin.tianxuan.ui.knowledge.KnowledgeScreen(onBack = ::popBack)
-                }
-            }
-            entry<NewFeaturesDestination> {
-                GuardedEntry(NewFeaturesDestination) {
-                    top.wkbin.tianxuan.ui.settings.NewFeaturesRoute(onBack = ::popBack)
-                }
-            }
+            entry<KnowledgeDestination> { GuardedEntry(KnowledgeDestination) { top.wkbin.tianxuan.ui.knowledge.KnowledgeScreen(onBack = ::popBack) } }
+            entry<NewFeaturesDestination> { GuardedEntry(NewFeaturesDestination) { top.wkbin.tianxuan.ui.settings.NewFeaturesScreen(onBack = ::popBack, onOpenPluginStore = { settingsStack.push(NewFeaturesDestination, PluginStoreDestination) }) } }
+            entry<BackupRestoreDestination> { GuardedEntry(BackupRestoreDestination) { top.wkbin.tianxuan.ui.settings.BackupRestoreScreen(onBack = ::popBack) } }
+            entry<PluginStoreDestination> { GuardedEntry(PluginStoreDestination) { top.wkbin.tianxuan.ui.settings.PluginStoreScreen(onBack = ::popBack) } }
             entry<CustomIterationDestination> {
                 val iterationChatTitle = stringResource(IterationR.string.iteration_chat_title)
                 GuardedEntry(CustomIterationDestination) {

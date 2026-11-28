@@ -51,6 +51,7 @@ fun LinuxEnvironmentSettingsScreen(
     onOpenDistroManagement: () -> Unit,
     onOpenStorageMounts: () -> Unit,
     onOpenStorageUsage: () -> Unit,
+    onOpenBackupRestore: () -> Unit,
     onOpenAppManagement: () -> Unit,
     onOpenEnvironmentVariables: () -> Unit,
     onOpenSshSettings: () -> Unit,
@@ -145,6 +146,13 @@ fun LinuxEnvironmentSettingsScreen(
                         title = "Quản lý lưu trữ",
                         subtitle = "Phân tích dung lượng Linux, tiện ích, dự án và Skill",
                         onClick = onOpenStorageUsage,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsRow(
+                        icon = RuntimeIconName.FolderDownload,
+                        title = "Sao lưu và phục hồi",
+                        subtitle = "Xuất/nhập hội thoại và cấu hình ứng dụng ra tệp JSON",
+                        onClick = onOpenBackupRestore,
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingsRow(
