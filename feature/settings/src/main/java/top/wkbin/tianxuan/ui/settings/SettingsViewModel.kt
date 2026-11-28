@@ -197,7 +197,8 @@ class SettingsViewModel(
         onResult(result.isSuccess)
     }
 
-    // ---- 终端外观与显示定制 ----      val terminalFontSize: StateFlow<Int> = terminalPreferences.terminalFontSize
+    // ---- 终端外观与显示定制 ----
+val terminalFontSize: StateFlow<Int> = terminalPreferences.terminalFontSize
         .stateIn(viewModelScope, SharingStarted.Eagerly, 13)
 
     val terminalColorScheme: StateFlow<String> = terminalPreferences.terminalColorScheme
@@ -232,7 +233,8 @@ class SettingsViewModel(
         viewModelScope.launch { appearancePreferences.setChengmingBackgroundUri(uri) }
     }
 
-    // ---- 应用版本更新机制 ----      val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdates
+    // ---- 应用版本更新机制 ----
+val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdates
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val webChatStatus: StateFlow<top.wkbin.tianxuan.runtime.webchat.WebChatServerStatus> =
@@ -363,7 +365,7 @@ class SettingsViewModel(
                 )
             }
             if (res is top.wkbin.tianxuan.core.common.result.AppResult.Success) {
-                // 安装成功：重置进度状态，UI 据此关闭安装弹窗                  _distroInstallState.value = DistroInstallUiState()
+                // 安装成功：重置进度状态，UI 据此关闭安装弹窗  _distroInstallState.value = DistroInstallUiState()
             } else {
                 res.errorOrNull()?.let { logger.e("Distro install failed: ${it.message}", it.cause) }
                 _distroInstallState.value = _distroInstallState.value.copy(
@@ -723,7 +725,8 @@ class SettingsViewModel(
     val model: StateFlow<String> = providerRepository.model
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    // ---- Agent 配置与管理 ----      val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
+    // ---- Agent 配置与管理 ----
+val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val translationModelStatus: StateFlow<top.wkbin.tianxuan.core.common.translation.TranslationModelStatus> =
@@ -880,7 +883,8 @@ class SettingsViewModel(
     private val _skillArchiveMessageIsError = MutableStateFlow(false)
     val skillArchiveMessageIsError: StateFlow<Boolean> = _skillArchiveMessageIsError.asStateFlow()
 
-    // ClawHub 市场与端侧静态安全审计状态      private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>>(emptyList())
+    // ClawHub 市场与端侧静态安全审计状态
+private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>>(emptyList())
     val clawHubMarketSkills: StateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>> = _clawHubMarketSkills.asStateFlow()
 
     private val _isMarketLoading = MutableStateFlow(false)
@@ -1048,14 +1052,12 @@ class SettingsViewModel(
         viewModelScope.launch {
             approvalRepository.setMode(mode)
             // 会话创建时快照了当时的全局模式；全局改动必须传导到已有会话，
-            // 否则执行层（ToolExecutor 优先读会话模式）仍按旧模式要求审批。              sessionDao.setApprovalModeForAll(mode.id, System.currentTimeMillis())
-        }
+            // 否则执行层（ToolExecutor 优先读会话模式）仍按旧模式要求审批。              sessionDao.setApprovalModeForAll(mode.id, System.currentTimeMillis())          }
     }
 
     fun setRunMode(mode: top.wkbin.tianxuan.core.model.RunMode) {
         // 仅作为新建会话的初始值，不传导到已有会话：运行意图是会话内的临时选择，
-        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。          viewModelScope.launch { approvalRepository.setRunMode(mode) }
-    }
+        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。          viewModelScope.launch { approvalRepository.setRunMode(mode) }      }
 
     fun setContextBudgetTokens(value: Int) {
         viewModelScope.launch { agentPreferences.setContextBudgetTokens(value) }
@@ -1426,8 +1428,7 @@ class SettingsViewModel(
         _discoveredModels.value = emptyList()
         viewModelScope.launch {
             val discoveryKey = profileWriter.parseApiKeys(apiKey).firstOrNull() ?: providerRepository.readApiKey()
-            // Nhà cung cấp cần API Key: key rỗng thì không gọi, báo lỗi thân thiện.
-            if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
+            // Nhà cung cấp cần API Key: key rỗng thì không gọi, báo lỗi thân thiện.              if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
                 _modelDiscoveryError.value = "This provider requires an API key to retrieve the model list. Enter an API key before refreshing."
                 _discoveringModels.value = false
                 return@launch
@@ -1640,8 +1641,7 @@ class SettingsViewModel(
 
     fun setActiveModel(id: String) {
         viewModelScope.launch {
-            // Đổi model kích hoạt trong một giao dịch để không rơi vào trạng thái 0 model.
-            aiModelDao.activate(id)
+            // Đổi model kích hoạt trong một giao dịch để không rơi vào trạng thái 0 model.              aiModelDao.activate(id)
         }
     }
 
