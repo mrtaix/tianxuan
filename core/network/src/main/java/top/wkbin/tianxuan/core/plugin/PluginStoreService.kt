@@ -114,15 +114,20 @@ class PluginStoreService(
         cursor?.let { builder.addQueryParameter("cursor", it) }
         val data = metadata(builder.build().toString(), emptyMap())
         val servers = data["servers"]?.jsonArray ?: return StorePage(emptyList(), error = "MCP Registry không có dữ liệu.")
+        val seen = HashSet<String>()
         val entries = servers.mapNotNull { element ->
             val server = (element.jsonObject["server"] ?: element).jsonObject
             val id = server["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val version = server["version"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            // Registry có thể trả nhiều phiên bản cùng name; key phải duy nhất cho LazyColumn.
+            val uniqueKey = if (version.isBlank()) id else "$id@$version"
+            if (!seen.add(uniqueKey)) return@mapNotNull null
             StoreEntry(
-                id = "mcp:$id",
+                id = "mcp:$uniqueKey",
                 name = server["title"]?.jsonPrimitive?.contentOrNull ?: id.substringAfterLast('/'),
                 description = server["description"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600),
                 author = id.substringBefore('/'),
-                version = server["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                version = version,
                 popularity = 50,
                 source = StoreSource.MCP_REGISTRY,
                 installUrl = server["websiteUrl"]?.jsonPrimitive?.contentOrNull

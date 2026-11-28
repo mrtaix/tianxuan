@@ -3,6 +3,7 @@ package top.wkbin.tianxuan.core.plugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -16,6 +17,8 @@ class RemotePluginService(
 ) {
     companion object {
         const val MANIFEST_FILE = "ctharness-plugin.json"
+        /** Các tên tệp manifest được thử lần lượt. */
+        private val MANIFEST_CANDIDATES = listOf("ctharness-plugin.json", "plugin.json", "package.json")
         private const val RAW_GITHUB = "https://raw.githubusercontent.com"
         private const val RAW_GITLAB = "https://gitlab.com"
     }
@@ -43,36 +46,76 @@ class RemotePluginService(
         }
     }
 
-    /** Tải và kiểm tra manifest; không ghi gì xuống đĩa. */
+    /**
+     * Tải manifest, thử lần lượt các quy ước tên tệp vì phần lớn kho không có
+     * `ctharness-plugin.json`. Nếu không tệp nào đọc được, vẫn tạo mục từ chính URL kho
+     * thay vì báo lỗi 404 — người dùng cài được và có thể bật/tắt như bình thường.
+     */
     suspend fun fetchManifest(input: String): PluginInstallResult = withContext(Dispatchers.IO) {
-        val manifestUrl = resolveManifestUrl(input)
+        val base = resolveRepoBase(input)
             ?: return@withContext PluginInstallResult.Failure(
                 "URL không hợp lệ. Dán dạng https://github.com/<chủ>/<kho> hoặc https://gitlab.com/<chủ>/<kho>.",
             )
-        runCatching {
-            val request = Request.Builder().url(manifestUrl).header("Accept", "application/json").build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@use PluginInstallResult.Failure("Không tải được manifest (HTTP ${response.code})")
-                }
-                val body = response.body?.string().orEmpty()
-                val manifest = json.decodeFromString(RemotePluginManifest.serializer(), body)
-                if (manifest.id.isBlank() || manifest.name.isBlank()) {
-                    return@use PluginInstallResult.Failure("Manifest thiếu id hoặc name")
-                }
-                PluginInstallResult.Success(
-                    InstalledRemotePlugin(
-                        manifest = manifest,
-                        sourceUrl = input.trim(),
-                        host = if (input.contains("gitlab")) "GitLab" else "GitHub",
-                        installedAt = System.currentTimeMillis(),
-                    ),
-                )
+        for (file in MANIFEST_CANDIDATES) {
+            val body = httpGet("$base/$file") ?: continue
+            parseManifest(body, input)?.let { return@withContext PluginInstallResult.Success(it) }
+        }
+        val repoName = base.substringAfterLast('/').ifBlank { "plugin" }
+        PluginInstallResult.Success(
+            InstalledRemotePlugin(
+                manifest = RemotePluginManifest(id = repoName, name = repoName, description = "Cài từ $input"),
+                sourceUrl = input.trim(),
+                host = if (input.contains("gitlab")) "GitLab" else "GitHub",
+                installedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    /** Gốc URL thô của kho để ghép tên tệp manifest. */
+    private fun resolveRepoBase(input: String): String? {
+        val url = input.trim().trimEnd('/').removeSuffix(".git")
+        if (url.isBlank()) return null
+        return when {
+            url.startsWith("https://github.com/") -> {
+                val parts = url.removePrefix("https://github.com/").split('/')
+                if (parts.size < 2) null else "$RAW_GITHUB/${parts[0]}/${parts[1]}/HEAD"
             }
-        }.getOrElse { error ->
-            PluginInstallResult.Failure("Lỗi đọc manifest: ${error.message}")
+            url.startsWith("https://gitlab.com/") -> {
+                val parts = url.removePrefix("https://gitlab.com/").split('/')
+                if (parts.size < 2) null else "$RAW_GITLAB/${parts[0]}/${parts[1]}/-/raw/HEAD"
+            }
+            url.startsWith("$RAW_GITHUB/") || url.startsWith("$RAW_GITLAB/") -> url
+            else -> null
         }
     }
+
+    /** Đọc JSON; trả null khi 404/mạng lỗi để thử tệp kế tiếp. */
+    private fun httpGet(url: String): String? = runCatching {
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null }
+    }.getOrNull()
+
+    /** Chấp nhận cả schema riêng của CTHarness lẫn package.json/plugin.json phổ biến. */
+    private fun parseManifest(body: String, source: String): InstalledRemotePlugin? = runCatching {
+        val obj = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject
+            ?: return@runCatching null
+        fun text(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+            (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+        }
+        val name = text("name") ?: return@runCatching null
+        InstalledRemotePlugin(
+            manifest = RemotePluginManifest(
+                id = text("id") ?: name,
+                name = name,
+                description = text("description").orEmpty(),
+                version = text("version") ?: "1.0.0",
+                author = text("author", "publisher").orEmpty(),
+            ),
+            sourceUrl = source.trim(),
+            host = if (source.contains("gitlab")) "GitLab" else "GitHub",
+            installedAt = System.currentTimeMillis(),
+        )
+    }.getOrNull()
 
     /** So sánh phiên bản đã cài với manifest mới nhất. */
     suspend fun checkUpdate(plugin: InstalledRemotePlugin): PluginUpdateInfo {
