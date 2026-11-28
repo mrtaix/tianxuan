@@ -129,6 +129,8 @@ val appModule = module {
 
     single<HarnessSessionDao> { provideHarnessSessionDao(database = get()) }
     single { top.wkbin.tianxuan.core.backup.BackupService(sessionDao = get(), runtimeDao = get(), json = get()) }
+    single { top.wkbin.tianxuan.core.plugin.RemotePluginService(client = get(), json = get()) }
+    single { top.wkbin.tianxuan.core.plugin.RemotePluginStore(context = get(), json = get()) }
 
     single<AiModelDao> { provideAiModelDao(database = get()) }
 

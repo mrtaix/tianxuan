@@ -13,6 +13,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -21,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,11 @@ fun NewFeaturesScreen(
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     val queueSendAfterToolBatch by viewModel.queueSendAfterToolBatch.collectAsStateWithLifecycle()
+    val remotePlugins by viewModel.remotePlugins.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var pluginUrl by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var pluginStatus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var pluginBusy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -203,6 +211,77 @@ fun NewFeaturesScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onExportBackup, enabled = !backupBusy) { Text("Xuất") }
                             OutlinedButton(onClick = onImportBackup, enabled = !backupBusy) { Text("Nhập") }
+                        }
+                    }
+                }
+            }
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RuntimeIcon(RuntimeIconName.Extension, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("Plugin từ GitHub/GitLab", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        }
+                        Text(
+                            pluginStatus ?: "Dán URL kho có tệp ctharness-plugin.json để cài. Bật/tắt từng plugin ngay bên dưới.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = pluginUrl,
+                            onValueChange = { pluginUrl = it },
+                            placeholder = { Text("https://github.com/<chủ>/<kho>") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = pluginUrl.isNotBlank() && !pluginBusy,
+                                onClick = {
+                                    pluginBusy = true
+                                    scope.launch {
+                                        pluginStatus = viewModel.installRemotePlugin(pluginUrl)
+                                        pluginUrl = ""
+                                        pluginBusy = false
+                                    }
+                                },
+                            ) { Text("Cài") }
+                            OutlinedButton(
+                                enabled = remotePlugins.isNotEmpty() && !pluginBusy,
+                                onClick = {
+                                    pluginBusy = true
+                                    scope.launch {
+                                        val updates = viewModel.checkRemotePluginUpdates()
+                                        val count = updates.count { it.hasUpdate }
+                                        pluginStatus = if (count == 0) "Tất cả plugin đã là bản mới nhất." else "Có $count plugin có bản cập nhật."
+                                        pluginBusy = false
+                                    }
+                                },
+                            ) { Text("Kiểm tra cập nhật") }
+                        }
+                        remotePlugins.forEach { plugin ->
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${plugin.manifest.name} v${plugin.manifest.version} · ${plugin.host}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        plugin.manifest.description.ifBlank { plugin.sourceUrl },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = plugin.isEnabled,
+                                    onCheckedChange = { on -> scope.launch { viewModel.toggleRemotePlugin(plugin.manifest.id, on) } },
+                                )
+                            }
                         }
                     }
                 }
