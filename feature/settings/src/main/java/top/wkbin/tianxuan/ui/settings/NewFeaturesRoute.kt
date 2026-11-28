@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -69,13 +70,9 @@ fun NewFeaturesRoute(
         }
     }
 
-    val pluginController = remember {
-        RemotePluginController(
-            service = org.koin.compose.koinInject(),
-            store = org.koin.compose.koinInject(),
-            scope = scope,
-        )
-    }
+    val pluginService: top.wkbin.tianxuan.core.plugin.RemotePluginService = koinInject()
+    val pluginStore: top.wkbin.tianxuan.core.plugin.RemotePluginStore = koinInject()
+    val pluginController = remember { RemotePluginController(pluginService, pluginStore, scope) }
     NewFeaturesScreen(
         onBack = onBack,
         backupStatus = status,

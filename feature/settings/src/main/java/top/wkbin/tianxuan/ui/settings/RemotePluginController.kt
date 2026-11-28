@@ -14,7 +14,7 @@ import top.wkbin.tianxuan.core.plugin.PluginUpdateInfo
  * Tách khỏi SettingsViewModel để giữ file đó trong giới hạn số dòng của architecture-policy;
  * ViewModel chỉ cần giữ một thực thể [RemotePluginController] và chuyển tiếp lời gọi.
  */
-internal class RemotePluginController(
+class RemotePluginController(
     private val service: top.wkbin.tianxuan.core.plugin.RemotePluginService,
     private val store: top.wkbin.tianxuan.core.plugin.RemotePluginStore,
     scope: CoroutineScope,
