@@ -1,38 +1,56 @@
 package top.wkbin.tianxuan.core.plugin
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.text.SimpleDateFormat
-import java.util.Locale
+import okhttp3.Response
+import java.io.IOException
+import java.time.Instant
+import java.time.OffsetDateTime
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Cửa hàng plugin đa nguồn: GitHub, MCP Registry chính thức và npm.
  *
- * Tất cả endpoint đều công khai, không cần API key. GitHub bị giới hạn ~10 request/phút khi
- * không xác thực, nên kết quả được [StoreCache] giữ lại để tránh gọi lặp.
+ * Chỉ dùng API registry/archive công khai (không chạy script npm hay hook git), mọi URL phải
+ * HTTPS và không nhúng credential, lỗi được dịch thành câu người dùng xử lý được, và request
+ * có thể huỷ khi rời màn hình.
  */
 class PluginStoreService(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val json: Json,
+    private val npmRegistry: String = "https://registry.npmjs.org",
+    private val githubApi: String = "https://api.github.com",
+    private val mcpRegistry: String = "https://registry.modelcontextprotocol.io",
+    private val githubToken: () -> String? = { null },
 ) {
     companion object {
-        private const val GITHUB_SEARCH = "https://api.github.com/search/repositories"
-        private const val MCP_REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"
-        private const val NPM_SEARCH = "https://registry.npmjs.org/-/v1/search"
-        private const val PAGE_SIZE = 20
+        private const val PAGE_SIZE = 30
+        private const val DEFAULT_TOPICS = "claude-skills OR agent-skills OR claude-code-plugin OR mcp-server"
+        private const val MAX_QUERY = 160
     }
 
-    /** Duyệt cửa hàng theo nguồn. [cursor] dùng cho MCP registry và offset cho các nguồn khác. */
+    private val client = client.newBuilder()
+        .followSslRedirects(false)
+        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
     suspend fun browse(
         source: StoreSource,
         query: String,
@@ -40,137 +58,195 @@ class PluginStoreService(
         cursor: String? = null,
     ): StorePage = withContext(Dispatchers.IO) {
         runCatching {
+            require(query.length <= MAX_QUERY) { "Từ khoá quá dài (tối đa $MAX_QUERY ký tự)." }
             when (source) {
                 StoreSource.GITHUB -> browseGitHub(query, sort, cursor)
-                StoreSource.MCP_REGISTRY -> browseMcpRegistry(query, cursor)
-                StoreSource.NPM -> browseNpm(query, cursor)
+                StoreSource.MCP_REGISTRY -> browseMcp(query, cursor)
+                StoreSource.NPM -> browseNpm(query, sort, cursor)
             }
-        }.getOrElse { StorePage(entries = emptyList(), error = "Lỗi mạng: ${it.message}") }
+        }.getOrElse { error -> StorePage(emptyList(), error = explain(error)) }
     }
 
-    // ── GitHub ────────────────────────────────────────────────────────────────
-    private fun browseGitHub(query: String, sort: StoreSortOrder, cursor: String?): StorePage {
+    private suspend fun browseGitHub(query: String, sort: StoreSortOrder, cursor: String?): StorePage {
         val page = (cursor?.toIntOrNull() ?: 0) + 1
-        val url = (GITHUB_SEARCH.toHttpUrlOrNull() ?: return StorePage(emptyList(), error = "URL lỗi")).newBuilder()
-            .addQueryParameter("q", if (query.isBlank()) "topic:mcp-server" else "$query topic:mcp-server")
+        val q = if (query.isBlank()) "$DEFAULT_TOPICS in:topics stars:>50"
+        else "${query.trim()} in:name,description,topics"
+        val url = githubApi.toHttpUrl().newBuilder()
+            .addPathSegments("search/repositories")
+            .addQueryParameter("q", q)
             .addQueryParameter("sort", if (sort == StoreSortOrder.RECENT) "updated" else "stars")
             .addQueryParameter("order", "desc")
             .addQueryParameter("per_page", PAGE_SIZE.toString())
             .addQueryParameter("page", page.toString())
             .build()
-        val body = get(url.toString(), "application/vnd.github+json") ?: return StorePage(emptyList(), error = "Không gọi được GitHub")
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return StorePage(emptyList(), error = "GitHub trả dữ liệu không đọc được")
-        val items = root["items"]?.jsonArray ?: return StorePage(emptyList(), error = "GitHub không có kết quả")
-        val entries = items.mapNotNull { element -> element.jsonObject.toGitHubEntry() }
+        val data = metadata(url.toString(), githubHeaders())
+        val items = data["items"]?.jsonArray ?: return StorePage(emptyList(), error = "GitHub không trả về kết quả.")
+        val entries = items.mapNotNull { element ->
+            val repo = element.jsonObject
+            val fullName = repo["full_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val topics = repo["topics"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+            val stars = repo["stargazers_count"]?.jsonPrimitive?.intOrNull ?: 0
+            StoreEntry(
+                id = "gh:$fullName",
+                name = repo["name"]?.jsonPrimitive?.contentOrNull ?: fullName.substringAfter('/'),
+                description = repo["description"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600),
+                author = fullName.substringBefore('/'),
+                stars = stars,
+                popularity = normalizeStars(stars),
+                source = StoreSource.GITHUB,
+                installUrl = "https://github.com/$fullName",
+                homepageUrl = repo["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                updatedAtEpochMs = epochMillis(repo["pushed_at"]?.jsonPrimitive?.contentOrNull) ?: 0,
+                topics = topics,
+            )
+        }
         return StorePage(entries = entries, nextCursor = if (entries.size == PAGE_SIZE) page.toString() else null)
     }
 
-    private fun JsonObject.toGitHubEntry(): StoreEntry? {
-        val fullName = this["full_name"]?.jsonPrimitive?.content ?: return null
-        val htmlUrl = this["html_url"]?.jsonPrimitive?.content.orEmpty()
-        val stars = this["stargazers_count"]?.jsonPrimitive?.intOrNull ?: 0
-        return StoreEntry(
-            id = "gh:$fullName",
-            name = fullName.substringAfter('/'),
-            description = this["description"]?.jsonPrimitive?.content.orEmpty(),
-            author = this["owner"]?.jsonObject?.get("login")?.jsonPrimitive?.content.orEmpty(),
-            stars = stars,
-            popularity = normalizeStars(stars),
-            source = StoreSource.GITHUB,
-            installUrl = htmlUrl,
-            homepageUrl = htmlUrl,
-            updatedAtEpochMs = parseIso(this["pushed_at"]?.jsonPrimitive?.content),
-            topics = (this["topics"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.content } ?: emptyList(),
-        )
-    }
-
-    // ── MCP Registry chính thức ───────────────────────────────────────────────
-    private fun browseMcpRegistry(query: String, cursor: String?): StorePage {
-        val url = (MCP_REGISTRY.toHttpUrlOrNull() ?: return StorePage(emptyList(), error = "URL lỗi")).newBuilder()
-            .apply { cursor?.let { addQueryParameter("cursor", it) } }
-            .build()
-        val body = get(url.toString(), "application/json") ?: return StorePage(emptyList(), error = "Không gọi được MCP Registry")
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return StorePage(emptyList(), error = "MCP Registry trả dữ liệu không đọc được")
-        val servers = root["servers"]?.jsonArray ?: return StorePage(emptyList(), error = "MCP Registry không có dữ liệu")
+    private suspend fun browseMcp(query: String, cursor: String?): StorePage {
+        if (query.isNotBlank() && query.trim().length < 3) {
+            return StorePage(emptyList(), error = "Nhập ít nhất 3 ký tự để tìm trên MCP Registry.")
+        }
+        val builder = mcpRegistry.toHttpUrl().newBuilder()
+            .addPathSegments("v0/servers")
+            .addQueryParameter("limit", PAGE_SIZE.toString())
+        if (query.isNotBlank()) builder.addQueryParameter("search", query.trim())
+        cursor?.let { builder.addQueryParameter("cursor", it) }
+        val data = metadata(builder.build().toString(), emptyMap())
+        val servers = data["servers"]?.jsonArray ?: return StorePage(emptyList(), error = "MCP Registry không có dữ liệu.")
         val entries = servers.mapNotNull { element ->
-            val server = element.jsonObject["server"]?.jsonObject ?: return@mapNotNull null
-            val name = server["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val title = server["title"]?.jsonPrimitive?.content ?: name
+            val server = (element.jsonObject["server"] ?: element).jsonObject
+            val id = server["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
             StoreEntry(
-                id = "mcp:$name",
-                name = title,
-                description = server["description"]?.jsonPrimitive?.content.orEmpty(),
-                author = name.substringBefore('/'),
-                version = server["version"]?.jsonPrimitive?.content.orEmpty(),
-                source = StoreSource.MCP_REGISTRY,
-                installUrl = server["websiteUrl"]?.jsonPrimitive?.content ?: "https://registry.modelcontextprotocol.io",
-                homepageUrl = server["websiteUrl"]?.jsonPrimitive?.content.orEmpty(),
+                id = "mcp:$id",
+                name = server["title"]?.jsonPrimitive?.contentOrNull ?: id.substringAfterLast('/'),
+                description = server["description"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600),
+                author = id.substringBefore('/'),
+                version = server["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 popularity = 50,
+                source = StoreSource.MCP_REGISTRY,
+                installUrl = server["websiteUrl"]?.jsonPrimitive?.contentOrNull
+                    ?: server["repository"]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                homepageUrl = server["websiteUrl"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
-        }.filter { query.isBlank() || it.name.contains(query, true) || it.description.contains(query, true) }
-        val next = root["metadata"]?.jsonObject?.get("nextCursor")?.jsonPrimitive?.content
+        }
+        val next = (data["metadata"] as? JsonObject)?.get("nextCursor")
+            ?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf(String::isNotBlank)
         return StorePage(entries = entries, nextCursor = next)
     }
 
-    // ── npm ───────────────────────────────────────────────────────────────────
-    private fun browseNpm(query: String, cursor: String?): StorePage {
+    private suspend fun browseNpm(query: String, sort: StoreSortOrder, cursor: String?): StorePage {
         val from = cursor?.toIntOrNull() ?: 0
-        val url = (NPM_SEARCH.toHttpUrlOrNull() ?: return StorePage(emptyList(), error = "URL lỗi")).newBuilder()
-            .addQueryParameter("text", if (query.isBlank()) "mcp-server" else query)
+        val text = query.trim().ifBlank { "keywords:claude-plugin" }.take(64)
+        val url = npmRegistry.toHttpUrl().newBuilder()
+            .addPathSegments("-/v1/search")
+            .addQueryParameter("text", text)
             .addQueryParameter("size", PAGE_SIZE.toString())
             .addQueryParameter("from", from.toString())
             .build()
-        val body = get(url.toString(), "application/json") ?: return StorePage(emptyList(), error = "Không gọi được npm")
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return StorePage(emptyList(), error = "npm trả dữ liệu không đọc được")
-        val objects = root["objects"]?.jsonArray ?: return StorePage(emptyList(), error = "npm không có kết quả")
+        val data = metadata(url.toString(), emptyMap())
+        val objects = data["objects"]?.jsonArray ?: return StorePage(emptyList(), error = "npm không trả về kết quả.")
         val entries = objects.mapNotNull { element ->
             val obj = element.jsonObject
             val pkg = obj["package"]?.jsonObject ?: return@mapNotNull null
-            val name = pkg["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val popularityScore = obj["score"]?.jsonObject?.get("final")?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+            val name = pkg["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val keywords = pkg["keywords"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.lowercase() }
+            val score = (obj["score"]?.jsonObject?.get("final")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0) * 100
+            val links = pkg["links"] as? JsonObject
             StoreEntry(
                 id = "npm:$name",
                 name = name,
-                description = pkg["description"]?.jsonPrimitive?.content.orEmpty(),
-                author = pkg["publisher"]?.jsonObject?.get("username")?.jsonPrimitive?.content.orEmpty(),
-                version = pkg["version"]?.jsonPrimitive?.content.orEmpty(),
-                popularity = popularityScore.coerceIn(0.0, 100.0).toInt(),
+                description = pkg["description"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600),
+                author = pkg["publisher"]?.jsonObject?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                version = pkg["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                popularity = score.toInt().coerceIn(0, 100),
                 source = StoreSource.NPM,
-                installUrl = pkg["links"]?.jsonObject?.get("npm")?.jsonPrimitive?.content.orEmpty(),
-                homepageUrl = pkg["links"]?.jsonObject?.get("homepage")?.jsonPrimitive?.content.orEmpty(),
-                updatedAtEpochMs = parseIso(pkg["date"]?.jsonPrimitive?.content),
+                installUrl = links?.get("repository")?.jsonPrimitive?.contentOrNull
+                    ?: links?.get("npm")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                homepageUrl = links?.get("homepage")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                updatedAtEpochMs = epochMillis(pkg["date"]?.jsonPrimitive?.contentOrNull) ?: 0,
+                topics = keywords,
                 npmPackage = name,
             )
+        }.let { list ->
+            if (sort == StoreSortOrder.STARS || sort == StoreSortOrder.POPULAR) list.sortedByDescending { it.popularity } else list
         }
-        val total = root["total"]?.jsonPrimitive?.intOrNull ?: 0
+        val total = data["total"]?.jsonPrimitive?.intOrNull ?: 0
         val nextFrom = from + PAGE_SIZE
         return StorePage(entries = entries, nextCursor = if (nextFrom < total) nextFrom.toString() else null)
     }
 
-    // ── Tiện ích ──────────────────────────────────────────────────────────────
-    private fun get(url: String, accept: String): String? = runCatching {
-        val request = Request.Builder().url(url).header("Accept", accept)
-            .header("User-Agent", "CTHarness-PluginStore").build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) null else response.body?.string()
-        }
-    }.getOrNull()
+    private fun githubHeaders(): Map<String, String> = buildMap {
+        put("Accept", "application/vnd.github+json")
+        githubToken()?.takeIf(String::isNotBlank)?.let { put("Authorization", "Bearer $it") }
+    }
 
-    /** Quy đổi số sao sang thang 0..100 (log để repo nhỏ vẫn có điểm). */
+    private fun checked(url: String): HttpUrl = url.toHttpUrl().also {
+        require(it.scheme == "https") { "Chỉ cho phép tải qua HTTPS." }
+        require(it.username.isEmpty() && it.password.isEmpty()) { "Không được nhúng thông tin đăng nhập vào URL." }
+    }
+
+    private suspend fun metadata(url: String, headers: Map<String, String>): JsonObject =
+        request(url, headers) { response ->
+            val bytes = response.body?.bytes() ?: ByteArray(0)
+            require(bytes.size <= 4 * 1024 * 1024) { "Phản hồi quá lớn." }
+            json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+        }
+
+    private suspend fun <T> request(
+        url: String,
+        headers: Map<String, String>,
+        read: (Response) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
+        val builder = Request.Builder().url(checked(url)).header("User-Agent", "CTHarness-PluginStore")
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        val call = client.newCall(builder.build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use {
+                        if (!it.isSuccessful) {
+                            throw IOException(sourceError(it.code, it.header("X-RateLimit-Remaining")))
+                        }
+                        read(it)
+                    }
+                    if (continuation.isActive) continuation.resume(result)
+                } catch (error: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
+            }
+        })
+    }
+
+    internal fun sourceError(code: Int, remaining: String?): String = when {
+        (code == 403 || code == 429) && remaining == "0" ->
+            "Đã hết hạn mức GitHub cho lượt này (HTTP $code). Đợi vài phút rồi thử lại."
+        code == 401 || code == 403 -> "Nguồn từ chối yêu cầu (HTTP $code). Kiểm tra quyền truy cập."
+        code == 404 -> "Không tìm thấy (HTTP 404). Kiểm tra lại tên gói hoặc kho."
+        code == 422 -> "Từ khoá không hợp lệ với nguồn này (HTTP 422)."
+        code >= 500 -> "Nguồn đang lỗi phía họ (HTTP $code). Thử lại sau."
+        else -> "Nguồn trả về HTTP $code."
+    }
+
+    private fun explain(error: Throwable): String = when (error) {
+        is IllegalArgumentException -> error.message ?: "Tham số không hợp lệ."
+        is IOException -> "Không kết nối được: ${error.message}. Kiểm tra mạng rồi thử lại."
+        else -> "Lỗi: ${error.message ?: error::class.simpleName}"
+    }
+
     private fun normalizeStars(stars: Int): Int {
         if (stars <= 0) return 0
         val log = kotlin.math.log10(stars.toDouble() + 1.0) / kotlin.math.log10(100_000.0)
         return (log * 100).toInt().coerceIn(0, 100)
     }
 
-    private fun parseIso(value: String?): Long {
-        if (value.isNullOrBlank()) return 0
-        return runCatching {
-            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                .parse(value.substringBefore('.').trimEnd('Z') + "Z")?.time ?: 0L
-        }.getOrDefault(0L)
+    private fun epochMillis(text: String?): Long? = text?.takeIf(String::isNotBlank)?.let {
+        runCatching { Instant.parse(it).toEpochMilli() }
+            .getOrNull() ?: runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
     }
 }
