@@ -242,8 +242,7 @@ fun ChatScreen(
             .getOrDefault(activeDistroId)
     }
 
-    // 性能：不再直接依赖 `messages` 整个 list 引用（流式输出时每个 token 块都会换新引用，
-    // 导致这几处 O(n) 派生每帧重算）。改为依赖「由消息列表推导出的、真正影响结果的稳定键」。
+    // Không phụ thuộc trực tiếp cả list `messages`; dùng khóa ổn định để tránh tính lại O(n) mỗi token.
     val toolResults = remember(
         // ToolResult 的数量 + 末条内容长度：只要没有新增/更新工具结果，就不需要重算映射。
         messages.count { it is ToolResult },
@@ -262,8 +261,7 @@ fun ChatScreen(
     val liveThinkingMessageId = lastAssistantMessageId
     val currentBranch = remember(branches) { branches.firstOrNull { it.isCurrent } }
 
-    // Agent 联动：上次访问「仓库」页之后 agent 又写过文件（write/edit/base/process），
-    // 则工作条「仓库」入口高亮，提示有新改动可提交；进入仓库页即熄灭。
+    // Agent ghi tệp sau lần xem kho mã trước thì mục "Kho mã" sáng lên tới khi mở lại.
     var lastRepositoryVisitAt by rememberSaveable { mutableStateOf(0L) }
     val repositoryHighlight = remember(messages, lastRepositoryVisitAt) {
         messages.filterIsInstance<ToolCall>().any { call ->
@@ -292,9 +290,7 @@ fun ChatScreen(
         }
     }
 
-    // 🌟 1. 消息发送与流式输出跟随滚动
-    // 仅当用户本来就停在底部附近时才跟随输出滚动；上滑阅读历史时不打扰，
-    // 重新滑回底部（或新发消息）后恢复自动跟随。
+    // Chỉ tự cuộn theo khi người dùng đang ở gần cuối; cuộn lên đọc lịch sử thì không làm phiền.
     LaunchedEffect(messages.size, lastMessageSignature) {
         if (messages.isNotEmpty()) {
             delay(30)
@@ -413,8 +409,7 @@ fun ChatScreen(
             )
         }
 
-    // 模型回复里的 /workspace、/attachments 等沙箱路径在此翻译为宿主真实文件，
-    // 否则 Coil 会按 Android 根文件系统路径加载而必然失败。
+    // Dịch đường dẫn sandbox (/workspace, /attachments) sang tệp thật trên host cho Coil.
     CompositionLocalProvider(LocalSandboxHostRoots provides viewModel.sandboxHostRoots) {
     // 会话栏形态自适应（平板常驻可拖拽分栏 / 窄屏抽屉）由 ChatSessionsPane 收口，本文件不感知形态。
     ChatSessionsPane(
@@ -646,8 +641,7 @@ fun ChatScreen(
                                 )
                             }
                         } else {
-                            // 浏览器页：全屏，仅保留自己的极薄状态栏（末尾带"返回对话"）+ URL 栏；
-                            // 底部用贴合版 insets（无呼吸空间），URL 栏直接贴在底部导航栏上方
+                            // Trang trình duyệt toàn màn hình, thanh URL sát đáy.
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -837,8 +831,7 @@ fun ChatScreen(
                         item is ChatRenderItem.MessageItem && item.message.id == messageId
                     }
                     if (targetIndex < 0) return@launch
-                    // LazyColumn 头部偏移：(init ? 1 : empty ? 1 : 0) + (compaction ? 1 : 0)。
-                    // activePlan 不是独立头部 —— 不要再加 1。
+                    // Độ lệch đầu LazyColumn: (init ? 1 : 0) + (empty ? 1 : 0) + (compaction ? 1 : 0).
                     val headerOffset = (if (initializing) 1 else 0) +
                         (if (!initializing && messages.isEmpty()) 1 else 0) +
                         (if (activeCompaction != null) 1 else 0)
@@ -851,8 +844,14 @@ fun ChatScreen(
 
     val btwAnswer by viewModel.btwAnswer.collectAsStateWithLifecycle()
     val btwLoading by viewModel.btwLoading.collectAsStateWithLifecycle()
+    val btwThread by viewModel.btwThread.collectAsStateWithLifecycle()
     if (btwAnswer != null) {
-        BtwAnswerDialog(answer = btwAnswer.orEmpty(), isLoading = btwLoading, onDismiss = viewModel::clearBtwAnswer)
+        BtwAnswerDialog(
+            thread = btwThread,
+            isLoading = btwLoading,
+            onSend = viewModel::askBtwFollowUp,
+            onDismiss = viewModel::clearBtwAnswer,
+        )
     }
 
     if (showApprovalModes) {

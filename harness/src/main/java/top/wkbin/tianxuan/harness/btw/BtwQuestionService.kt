@@ -41,15 +41,49 @@ class BtwQuestionService(
      * @return nội dung trả lời đã trim.
      */
     suspend fun ask(sessionId: String, question: String, modelId: String? = null): Result<String> = runCatching {
-        val active = modelRepository.activeModel() ?: error("Chưa cấu hình mô hình đang dùng")
+        // Ưu tiên đúng model mà phiên chat đang dùng (do ChatViewModel truyền vào),
+        // chỉ khi không có mới rơi về model đang kích hoạt toàn cục.
+        val resolvedId = modelId ?: modelRepository.activeModel()?.id
+            ?: error("Chưa cấu hình mô hình đang dùng")
         val history = runCatching { messageStore.load(sessionId) }.getOrDefault(emptyList())
-        val resolved = providerClient.resolveConfigured(modelId ?: active.id)
+        val resolved = providerClient.resolveConfigured(resolvedId)
         val result = providerClient.chat(
             resolved,
             listOf(ApiMessage(role = "user", content = buildPrompt(buildContext(history), question))),
         )
         result.content.orEmpty().trim().ifBlank { error("Mô hình không trả về nội dung") }
     }
+
+    /** Hỏi tiếp trong cùng mạch /btw: giữ các lượt trước của cuộc trò chuyện phụ. */
+    suspend fun askFollowUp(
+        sessionId: String,
+        history: List<Pair<String, String>>,
+        question: String,
+        modelId: String? = null,
+    ): Result<String> = runCatching {
+        val resolvedId = modelId ?: modelRepository.activeModel()?.id
+            ?: error("Chưa cấu hình mô hình đang dùng")
+        val chatHistory = runCatching { messageStore.load(sessionId) }.getOrDefault(emptyList())
+        val resolved = providerClient.resolveConfigured(resolvedId)
+        val result = providerClient.chat(
+            resolved,
+            listOf(ApiMessage(role = "user", content = buildFollowUpPrompt(buildContext(chatHistory), history, question))),
+        )
+        result.content.orEmpty().trim().ifBlank { error("Mô hình không trả về nội dung") }
+    }
+
+    private fun buildFollowUpPrompt(context: String, btwHistory: List<Pair<String, String>>, question: String): String =
+        buildString {
+            appendLine(buildPrompt(context, question).substringBefore("Câu hỏi phụ: "))
+            if (btwHistory.isNotEmpty()) {
+                appendLine("<hỏi_đáp_trước_đó>")
+                btwHistory.forEach { (q, a) -> appendLine("Hỏi: $q"); appendLine("Đáp: $a") }
+                appendLine("</hỏi_đáp_trước_đó>")
+                appendLine()
+            }
+            append("Câu hỏi phụ: ")
+            append(question)
+        }
 
     /** Chỉ lấy văn bản người dùng/trợ lý, bỏ tool call để câu trả lời không bị lệch. */
     private fun buildContext(history: List<HarnessMessage>): String =

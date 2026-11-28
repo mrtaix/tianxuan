@@ -133,7 +133,34 @@ class ChatViewModel(
     val btwAnswer: kotlinx.coroutines.flow.StateFlow<String?> = _btwAnswer
     private val _btwLoading = kotlinx.coroutines.flow.MutableStateFlow(false)
     val btwLoading: kotlinx.coroutines.flow.StateFlow<Boolean> = _btwLoading
-    fun clearBtwAnswer() { _btwAnswer.value = null; _btwLoading.value = false }
+    /** Các cặp hỏi–đáp của cuộc trò chuyện phụ /btw (không thuộc lịch sử chính). */
+    private val _btwThread = kotlinx.coroutines.flow.MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val btwThread: kotlinx.coroutines.flow.StateFlow<List<Pair<String, String>>> = _btwThread
+
+    fun clearBtwAnswer() { _btwAnswer.value = null; _btwLoading.value = false; _btwThread.value = emptyList() }
+
+    /** Hỏi tiếp trong dialog /btw, dùng đúng model của phiên chat hiện tại. */
+    fun askBtwFollowUp(question: String) {
+        val service = btwQuestionService ?: return
+        val trimmed = question.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _btwLoading.value = true
+            _btwThread.value = _btwThread.value + (trimmed to "")
+            val reply = service.askFollowUp(
+                sessionId = currentSessionId.value,
+                history = _btwThread.value.dropLast(1),
+                question = trimmed,
+                modelId = sessionBoundModel.value?.id,
+            )
+            _btwLoading.value = false
+            reply.onSuccess { answer ->
+                _btwThread.value = _btwThread.value.dropLast(1) + (trimmed to answer)
+            }.onFailure { error ->
+                _btwThread.value = _btwThread.value.dropLast(1) + (trimmed to "Lỗi: ${error.message}")
+            }
+        }
+    }
 
     private val _workflowLaunchRequests = kotlinx.coroutines.flow.MutableSharedFlow<WorkflowLaunchRequest>(extraBufferCapacity = 2)
     val workflowLaunchRequests: kotlinx.coroutines.flow.SharedFlow<WorkflowLaunchRequest> = _workflowLaunchRequests
@@ -355,16 +382,12 @@ class ChatViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * 当前会话的活跃结构化任务规划（模型通过 plan 工具写入的 AgentPlanEntity）。
-     * 以 currentSessionId + 运行状态为键重新读取：一轮执行内状态多次变化，
-     * 借此近似实时刷新看板进度；无规划或非活跃时为 null。
+     * Kế hoạch tác vụ đang hoạt động của phiên; đọc lại theo (sessionId, status) để gần thời gian thực.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val activePlan: StateFlow<top.wkbin.tianxuan.core.database.AgentPlanEntity?> =
         combine(harnessLoop.currentSessionId, harnessLoop.status) { sessionId, status ->
-            // 原写法 lambda 输出恒等于 sessionId，配合下游 distinctUntilChanged 去重后，
-            // status 的变化被完全吞掉；而一轮执行内状态多次变化（工具往返、压缩、等待审批），
-            // 看板进度因此无法实时刷新。这里让 status 真正参与，状态每变一次即重读。
+            // Cho status tham gia khóa để bảng tiến độ cập nhật theo từng thay đổi trạng thái.
             sessionId to status
         }
             .distinctUntilChanged()
@@ -376,8 +399,7 @@ class ChatViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
-     * 当前会话最近一次上下文压缩的快照（折叠条数 + 摘要预览）。
-     * 会话从未压缩时为 null——UI 据此隐藏提示横幅。
+     * Ảnh chụp lần nén gần nhất; null khi chưa nén (UI ẩn banner).
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val activeCompaction: StateFlow<top.wkbin.tianxuan.harness.compaction.CompactionSnapshot?> =
@@ -391,8 +413,7 @@ class ChatViewModel(
                     emit(if (sessionId.isBlank()) null else compactionManager.latestSnapshot(sessionId))
                 }
             }
-            // 首屏修复（P1）：latestSnapshot 会读 DB（lane 查询 + entry 解码），
-            // 首订阅时不应压在主线程，与 branches/runtimeEvents 一并移到 Default。
+            // latestSnapshot đọc DB nên chạy ở Default, không chặn Main lúc đăng ký đầu.
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -474,8 +495,7 @@ class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * 当前会话绑定的模型档案。占用圆环 / 压缩预算必须跟会话走，
-     * 不能回落到创建会话时的全局 isActive 默认模型。
+     * Hồ sơ mô hình gắn với phiên; không rơi về model isActive toàn cục.
      */
     private val sessionBoundModel: StateFlow<AiModelEntity?> = combine(
         models,
@@ -539,8 +559,7 @@ class ChatViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
-     * 当前会话上下文用量的 UI 估算。Harness 发请求时会用同一字符/token 近似值再做最终压缩，
-     * 因此这里明确是预估值，而不是 provider 返回的精确 tokenizer 计数。
+     * Ước lượng mức dùng ngữ cảnh cho UI; chỉ là xấp xỉ, không phải số tokenizer chính xác của provider.
      */
     val contextUsage: StateFlow<ContextUsage> = combine(
         // Nén tín hiệu theo revision để không tính lại O(n) mỗi token khi đang stream.
@@ -588,8 +607,7 @@ class ChatViewModel(
         val snapshot = snapshots[sessionId]?.takeIf { it.toolCallMode == toolCallMode }
 
         val systemPromptTokens = if (pureChat) 0 else snapshot?.systemTokens ?: ContextWindowPolicy.DEFAULT_SYSTEM_PROMPT_TOKENS
-        // NATIVE 的 tools 数组与 JSON_TEXT 注入 system 的 schema 都占真实上下文，
-        // 只有纯聊天 / 工具禁用（toolDisabled）才为 0；按 toolCallMode != NATIVE 归零会漏算 JSON_TEXT 的 5.5k。
+        // Schema tools chiếm ngữ cảnh thật; chỉ bằng 0 khi chat thuần hoặc tắt công cụ.
         val toolDefinitionTokens = if (toolDisabled) 0 else
             snapshot?.toolDefinitionTokens ?: ContextWindowPolicy.DEFAULT_NATIVE_TOOL_TOKENS
         val rulesTokens = if (pureChat) 0 else snapshot?.rulesTokens ?: ContextWindowPolicy.DEFAULT_RULES_TOKENS
@@ -599,9 +617,7 @@ class ChatViewModel(
         val subagentTokens = if (toolDisabled) 0 else snapshot?.subagentTokens ?: ContextWindowPolicy.DEFAULT_SUBAGENT_TOKENS
 
         val totalSystemTokens = systemPromptTokens + toolDefinitionTokens + rulesTokens + skillTokens + mcpTokens + subagentTokens
-        // 折叠线只扣除持续占据上下文且不在 messages 内的真实提示开销；
-        // toolDefinitionTokens 已由 foldingLimitFor 内部的工具 schema 预留支付（NATIVE/JSON_TEXT 才预留，
-        // 纯聊天与工具禁用时为 0），不能在这里再扣一次（旧实现双重扣减，会把 1M 模型错误压到 67K 左右）。
+        // Chỉ trừ khoản dự phòng thật; toolDefinitionTokens đã được foldingLimitFor trừ, không trừ lại.
         val promptOverheadTokens = systemPromptTokens + rulesTokens + skillTokens + mcpTokens + subagentTokens
         // 与引擎 ApiContextAssembler 同口径按模式取工具 schema 预留
         val toolSchemaReserveTokens = ContextWindowPolicy.toolSchemaReserveTokensFor(pureChat, toolDisabled)
@@ -619,14 +635,9 @@ class ChatViewModel(
             providerId = activeModel?.provider,
         )
 
-        // 与引擎同源（ApiContextAssembler）：把消息投影成「实际会发送的那份」再估算。
-        // 引擎在压缩判定前会截断老轮次工具结果（浏览器快照、长 read 等大输出），面板此前漏了这一步，
-        // 导致已用量虚高（实测 457.8K vs 实际发送 ~141K，约 3 倍）。收敛到 ContextWindowPolicy.projectForUsage。
+        // Chiếu đúng "phần thực sự gửi đi" trước khi ước lượng để không báo用量 quá cao.
         //
-        // 关键修复：投影必须基于「真实压缩投影」compacted（CompactionManager.project()）而不是
-        // 全量转写 inputs.currentMessages。压缩是树状折叠，UI 转写（SessionMessageProjector）只增不删，
-        // 旧实现拿全量转写每次重新做预算折叠，导致手动/系统自动压缩成功后面板用量纹丝不动。
-        // compacted.messages 即引擎发送形态（summary 层 + retained + healed + after）。
+        // Chiếu phải dựa trên compacted (CompactionManager.project()) chứ không phải toàn bộ currentMessages.
         val projectedMessages = ContextWindowPolicy.projectForUsage(
             messages = compacted?.messages ?: inputs.currentMessages,
             compactionEnabled = compactionEnabled,
@@ -668,8 +679,7 @@ class ChatViewModel(
             toolSchemaReserveTokens = toolSchemaReserveTokens,
         ).coerceAtLeast(1)
 
-        // 引擎会把召回后缀追加到 user 消息上随请求发送，因此「已用」总量与对话细分都应计入
-        // recall——否则 usedTokens 相对引擎实际发送量系统性偏低（召回只影响过触发线、没进总量）。
+        // Hậu tố recall được gửi kèm tin user nên phải cộng vào tổng đã dùng, nếu không sẽ báo thiếu.
         val foldedBreakdown = effectiveUsage.breakdown.copy(
             summarizedTokens = effectiveUsage.breakdown.summarizedTokens + summaryTokens,
             conversationTokens = effectiveUsage.breakdown.conversationTokens + recallTokens,
@@ -690,8 +700,7 @@ class ChatViewModel(
         )
 
     }
-        // 首屏卡顿修复（P1）：estimateEffectiveUsage 与两次 filterIsInstance 求和都是 O(消息数)，
-        // stateIn 默认在 Main 执行；首订阅（空列表 → 全量）时会整段压在主线程，与首帧布局争抢。
+        // estimateEffectiveUsage là O(n) và stateIn chạy trên Main; chuyển khỏi Main để không chặn khung hình đầu.
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ContextUsage())
 
@@ -989,8 +998,9 @@ class ChatViewModel(
             viewModelScope.launch {
                 _btwAnswer.value = ""
                 _btwLoading.value = true
-                val reply = btwQuestionService.ask(currentSessionId.value, question)
+                val reply = btwQuestionService.ask(currentSessionId.value, question, sessionBoundModel.value?.id)
                 _btwLoading.value = false
+                reply.onSuccess { _btwThread.value = listOf(question to it) }
                 _btwAnswer.value = reply.getOrElse { "Không trả lời được câu hỏi phụ: ${it.message}" }
             }
             return
@@ -1134,8 +1144,7 @@ class ChatViewModel(
     // ---- 撤回到此轮（Checkpoint Rewind） ----
 
     /**
-     * 撤回到 [messageId] 所在用户轮：按 checkpoint 锚点定位轮次，
-     * prepare/commit 两段式执行；CONVERSATION/BOTH 会派生回退分支并切换过去。
+     * Quay lại lượt chứa [messageId] theo mốc checkpoint; CONVERSATION/BOTH sẽ tạo nhánh mới và chuyển sang.
      */
     fun rewindToMessage(messageId: String, scope: top.wkbin.tianxuan.harness.checkpoint.RewindScope) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1153,8 +1162,7 @@ class ChatViewModel(
                 if (forkedSessionId != null) {
                     harnessLoop.loadSession(forkedSessionId)
                 }
-                // 成功的 rewind 走带「撤销回滚」动作的 Snackbar（Toast 无法承载动作）；
-                // 失败/无锚点仍走 _notice Toast。
+                // Rewind thành công dùng Snackbar có nút hoàn tác; lỗi/không mốc thì dùng _notice.
                 _rewindCompletedEvents.tryEmit(
                     buildString {
                         append(context.getString(R.string.chat_rewind_done, result.filesRestored, result.filesDeleted))
@@ -1346,8 +1354,7 @@ class ChatViewModel(
     }
 
     /**
-     * 在同一供应商档案内为当前会话选择具体模型 ID（复用 baseUrl / Key / 推理参数）。
-     * 档案本身保持不变，避免其他会话被连带切换。
+     * Chọn model ID cho phiên hiện tại trong cùng hồ sơ, không đổi hồ sơ để khỏi ảnh hưởng phiên khác.
      */
     fun switchModelInProfile(profileId: String, modelId: String) {
         val trimmed = modelId.trim()
@@ -1507,15 +1514,13 @@ private data class ContextUsageCalculation(
 data class ContextUsage(
     val usedTokens: Int = 0,
     /**
-     * 模型上下文窗口（总预算，也是面板百分比的分母）。
-     * 主流 harness 以模型窗口展示占用；实际折叠线见 [compactionThresholdTokens]。
+     * Cửa sổ ngữ cảnh của mô hình (mẫu số của phần trăm); ngưỡng gấp thật xem [compactionThresholdTokens].
      */
     val limitTokens: Int = 128_000,
     /** 达到该 token 数后下一次请求会触发历史压缩。 */
     val compactionThresholdTokens: Int = 116_000,
     /**
-     * 当前生效的模型上下文窗口。优先用户显式配置，其次自动适配主流模型元数据，
-     * 最后才回退全局预算。仅用于面板标注，不参与百分比计算。
+     * Cửa sổ ngữ cảnh hiệu lực của mô hình; chỉ để chú thích, không tính phần trăm.
      */
     val declaredTokens: Int = 128_000,
     /** 历史折叠线比例（%）。面板据此标注「按 X% 折叠」，使折叠决策对用户可见。 */
@@ -1545,9 +1550,7 @@ enum class MentionType {
 /**
  * 分支列表重投影的触发键。
  *
- * 用于把 combine 的多个上游流压缩成一个「可比较信号」，任一上游变化都会产生不同的 key，
- * 从而触发重新投影；配合 distinctUntilChanged 避免同一 key 重复拉取。
- * 取代此前 `{ sessionId, _, _, _ -> sessionId }` 丢弃上游的做法。
+ * Gộp nhiều luồng thành một khóa so sánh được để chỉ chiếu lại khi thật sự có thay đổi.
  */
 private data class ProjectionKey(
     val sessionId: String,
