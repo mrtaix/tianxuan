@@ -198,7 +198,7 @@ class SettingsViewModel(
     }
 
     // ---- 终端外观与显示定制 ----
-val terminalFontSize: StateFlow<Int> = terminalPreferences.terminalFontSize
+    val terminalFontSize: StateFlow<Int> = terminalPreferences.terminalFontSize
         .stateIn(viewModelScope, SharingStarted.Eagerly, 13)
 
     val terminalColorScheme: StateFlow<String> = terminalPreferences.terminalColorScheme
@@ -234,7 +234,7 @@ val terminalFontSize: StateFlow<Int> = terminalPreferences.terminalFontSize
     }
 
     // ---- 应用版本更新机制 ----
-val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdates
+    val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdates
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val webChatStatus: StateFlow<top.wkbin.tianxuan.runtime.webchat.WebChatServerStatus> =
@@ -365,8 +365,7 @@ val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdate
                 )
             }
             if (res is top.wkbin.tianxuan.core.common.result.AppResult.Success) {
-                // 安装成功：重置进度状态，UI 据此关闭安装弹窗  _distroInstallState.value = DistroInstallUiState()
-            } else {
+                // 安装成功：重置进度状态，UI 据此关闭安装弹窗                  _distroInstallState.value = DistroInstallUiState()              } else {
                 res.errorOrNull()?.let { logger.e("Distro install failed: ${it.message}", it.cause) }
                 _distroInstallState.value = _distroInstallState.value.copy(
                     isInstalling = false,
@@ -579,7 +578,8 @@ val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdate
     val localMcpDiscovery: StateFlow<LocalMcpDiscoveryState> = _localMcpDiscovery.asStateFlow()
 
     /**
-     * Dò cổng đang lắng nghe trên máy và xác nhận bằng MCP initialize + tools/list, không quét toàn bộ cổng.
+     * 从本机监听 socket 中寻找候选端口，并以 MCP initialize + tools/list 确认真正的服务。
+     * 不做全端口扫描：既避免无意义的连接风暴，也不会碰触任何非本机地址。
      */
     fun discoverLocalMcpServers() {
         viewModelScope.launch {
@@ -726,7 +726,7 @@ val autoCheckUpdates: StateFlow<Boolean> = appearancePreferences.autoCheckUpdate
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     // ---- Agent 配置与管理 ----
-val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
+    val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val translationModelStatus: StateFlow<top.wkbin.tianxuan.core.common.translation.TranslationModelStatus> =
@@ -761,7 +761,7 @@ val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
     fun setChatRoundCollapse(value: Boolean) { viewModelScope.launch { agentPreferences.setChatRoundCollapse(value) } }
 
     private val remotePluginsController = RemotePluginController(remotePluginService, remotePluginStore, viewModelScope)
-    val remotePlugins: StateFlow<List<InstalledRemotePlugin>> = remotePluginsController.plugins
+    val remotePlugins: StateFlow<List<top.wkbin.tianxuan.core.plugin.InstalledRemotePlugin>> = remotePluginsController.plugins
     suspend fun installRemotePlugin(url: String) = remotePluginsController.install(url)
     suspend fun toggleRemotePlugin(id: String, on: Boolean) = remotePluginsController.toggle(id, on)
     suspend fun removeRemotePlugin(id: String) = remotePluginsController.remove(id)
@@ -884,7 +884,7 @@ val thinkingExpanded: StateFlow<Boolean> = agentPreferences.thinkingExpanded
     val skillArchiveMessageIsError: StateFlow<Boolean> = _skillArchiveMessageIsError.asStateFlow()
 
     // ClawHub 市场与端侧静态安全审计状态
-private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>>(emptyList())
+    private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>>(emptyList())
     val clawHubMarketSkills: StateFlow<List<top.wkbin.tianxuan.core.model.skill.ClawHubMarketItem>> = _clawHubMarketSkills.asStateFlow()
 
     private val _isMarketLoading = MutableStateFlow(false)
@@ -1057,7 +1057,8 @@ private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core
 
     fun setRunMode(mode: top.wkbin.tianxuan.core.model.RunMode) {
         // 仅作为新建会话的初始值，不传导到已有会话：运行意图是会话内的临时选择，
-        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。          viewModelScope.launch { approvalRepository.setRunMode(mode) }      }
+        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。          viewModelScope.launch { approvalRepository.setRunMode(mode) }
+    }
 
     fun setContextBudgetTokens(value: Int) {
         viewModelScope.launch { agentPreferences.setContextBudgetTokens(value) }
@@ -1428,7 +1429,7 @@ private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core
         _discoveredModels.value = emptyList()
         viewModelScope.launch {
             val discoveryKey = profileWriter.parseApiKeys(apiKey).firstOrNull() ?: providerRepository.readApiKey()
-            // Nhà cung cấp cần API Key: key rỗng thì không gọi, báo lỗi thân thiện.              if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
+            // 对于要求 API Key 的服务商，空 key 不发请求，直接给出友好提示              if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
                 _modelDiscoveryError.value = "This provider requires an API key to retrieve the model list. Enter an API key before refreshing."
                 _discoveringModels.value = false
                 return@launch
@@ -1641,7 +1642,7 @@ private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core
 
     fun setActiveModel(id: String) {
         viewModelScope.launch {
-            // Đổi model kích hoạt trong một giao dịch để không rơi vào trạng thái 0 model.              aiModelDao.activate(id)
+            // 单事务切换唯一激活，避免两步 UPDATE 之间被杀留下 0 激活模型              aiModelDao.activate(id)
         }
     }
 
@@ -1664,7 +1665,7 @@ private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core
         profileBackupCodec.importProfiles(rawJson)
 
 
-    // ---- Gắn kết bộ nhớ host/sandbox (PRoot -b) ----
+    // ---- 宿主与沙箱存储挂载配置 (PRoot -b) ----
     val mountDownloadEnabled: StateFlow<Boolean> = runtimePreferences.mountDownloadEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
@@ -1717,7 +1718,7 @@ private val _clawHubMarketSkills = MutableStateFlow<List<top.wkbin.tianxuan.core
         viewModelScope.launch { storageMountBindingRepository.setEnabled(bindingId, enabled) }
     }
 
-    // ---- Câu nhanh và lệnh thường dùng ----
+    // ---- 快捷短语与常用指令 ----
     val quickPhrases: StateFlow<List<top.wkbin.tianxuan.core.model.QuickPhrase>> = quickPhraseRepository.observeAll()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -1794,8 +1795,7 @@ private fun localLoopbackMcpCandidates(): List<DetectedLocalMcpServer> {
             if (loopbackOrAny && port in 1..65535) ports += port
         }
     }
-    // Một số bản Android hạn chế /proc; giữ vài cổng dev phổ biến làm phương án dự phòng.
-    if (ports.isEmpty()) ports += listOf(3000, 3001, 4000, 5000, 5173, 8000, 8080, 8787, 9000)
+    // 某些 Android 版本会限制 /proc 可见性；保留常见开发端口作为小范围回退。      if (ports.isEmpty()) ports += listOf(3000, 3001, 4000, 5000, 5173, 8000, 8080, 8787, 9000)
 
     return ports.take(32).flatMap { port ->
         listOf("mcp", "sse").map { path ->
