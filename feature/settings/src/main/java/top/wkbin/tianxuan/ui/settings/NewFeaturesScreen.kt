@@ -83,10 +83,11 @@ fun NewFeaturesScreen(
     backupBusy: Boolean = false,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    pluginController: RemotePluginController,
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     val queueSendAfterToolBatch by viewModel.queueSendAfterToolBatch.collectAsStateWithLifecycle()
-    val remotePlugins by viewModel.remotePlugins.collectAsStateWithLifecycle()
+    val remotePlugins by pluginController.plugins.collectAsStateWithLifecycle()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var pluginUrl by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     var pluginStatus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -244,7 +245,7 @@ fun NewFeaturesScreen(
                                 onClick = {
                                     pluginBusy = true
                                     scope.launch {
-                                        pluginStatus = viewModel.installRemotePlugin(pluginUrl)
+                                        pluginStatus = pluginController.install(pluginUrl)
                                         pluginUrl = ""
                                         pluginBusy = false
                                     }
@@ -255,7 +256,7 @@ fun NewFeaturesScreen(
                                 onClick = {
                                     pluginBusy = true
                                     scope.launch {
-                                        val updates = viewModel.checkRemotePluginUpdates()
+                                        val updates = pluginController.checkUpdates()
                                         val count = updates.count { it.hasUpdate }
                                         pluginStatus = if (count == 0) "Tất cả plugin đã là bản mới nhất." else "Có $count plugin có bản cập nhật."
                                         pluginBusy = false
@@ -279,7 +280,7 @@ fun NewFeaturesScreen(
                                 }
                                 Switch(
                                     checked = plugin.isEnabled,
-                                    onCheckedChange = { on -> scope.launch { viewModel.toggleRemotePlugin(plugin.manifest.id, on) } },
+                                    onCheckedChange = { on -> scope.launch { pluginController.toggle(plugin.manifest.id, on) } },
                                 )
                             }
                         }

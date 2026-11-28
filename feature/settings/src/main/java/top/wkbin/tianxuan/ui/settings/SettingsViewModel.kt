@@ -88,8 +88,6 @@ class SettingsViewModel(
     private val storageMountBindingRepository: StorageMountBindingRepository,
     private val approvalRepository: top.wkbin.tianxuan.core.database.AgentApprovalRepository,
     private val backupService: top.wkbin.tianxuan.core.backup.BackupService,
-    private val remotePluginService: top.wkbin.tianxuan.core.plugin.RemotePluginService,
-    private val remotePluginStore: top.wkbin.tianxuan.core.plugin.RemotePluginStore,
     private val sessionDao: top.wkbin.tianxuan.core.database.HarnessSessionRepository,
     private val toolManager: ToolManager,
     private val quickPhraseRepository: top.wkbin.tianxuan.core.database.QuickPhraseRepository,
@@ -365,7 +363,9 @@ class SettingsViewModel(
                 )
             }
             if (res is top.wkbin.tianxuan.core.common.result.AppResult.Success) {
-                // 安装成功：重置进度状态，UI 据此关闭安装弹窗                  _distroInstallState.value = DistroInstallUiState()              } else {
+                // 安装成功：重置进度状态，UI 据此关闭安装弹窗
+                _distroInstallState.value = DistroInstallUiState()
+            } else {
                 res.errorOrNull()?.let { logger.e("Distro install failed: ${it.message}", it.cause) }
                 _distroInstallState.value = _distroInstallState.value.copy(
                     isInstalling = false,
@@ -760,13 +760,6 @@ class SettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     fun setChatRoundCollapse(value: Boolean) { viewModelScope.launch { agentPreferences.setChatRoundCollapse(value) } }
 
-    private val remotePluginsController = RemotePluginController(remotePluginService, remotePluginStore, viewModelScope)
-    val remotePlugins: StateFlow<List<top.wkbin.tianxuan.core.plugin.InstalledRemotePlugin>> = remotePluginsController.plugins
-    suspend fun installRemotePlugin(url: String) = remotePluginsController.install(url)
-    suspend fun toggleRemotePlugin(id: String, on: Boolean) = remotePluginsController.toggle(id, on)
-    suspend fun removeRemotePlugin(id: String) = remotePluginsController.remove(id)
-    suspend fun checkRemotePluginUpdates() = remotePluginsController.checkUpdates()
-
     /** Xuất bản sao lưu (hội thoại + cài đặt đã chọn) ra chuỗi JSON. */
     suspend fun exportBackup(): String = backupService.export()
 
@@ -1052,12 +1045,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             approvalRepository.setMode(mode)
             // 会话创建时快照了当时的全局模式；全局改动必须传导到已有会话，
-            // 否则执行层（ToolExecutor 优先读会话模式）仍按旧模式要求审批。              sessionDao.setApprovalModeForAll(mode.id, System.currentTimeMillis())          }
+            // 否则执行层（ToolExecutor 优先读会话模式）仍按旧模式要求审批。
+            sessionDao.setApprovalModeForAll(mode.id, System.currentTimeMillis())
+        }
     }
 
     fun setRunMode(mode: top.wkbin.tianxuan.core.model.RunMode) {
         // 仅作为新建会话的初始值，不传导到已有会话：运行意图是会话内的临时选择，
-        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。          viewModelScope.launch { approvalRepository.setRunMode(mode) }
+        // 聊天顶部可随时单独切换，全局改动若覆盖会丢失用户的显式设置。
+        viewModelScope.launch { approvalRepository.setRunMode(mode) }
     }
 
     fun setContextBudgetTokens(value: Int) {
@@ -1429,7 +1425,8 @@ class SettingsViewModel(
         _discoveredModels.value = emptyList()
         viewModelScope.launch {
             val discoveryKey = profileWriter.parseApiKeys(apiKey).firstOrNull() ?: providerRepository.readApiKey()
-            // 对于要求 API Key 的服务商，空 key 不发请求，直接给出友好提示              if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
+            // 对于要求 API Key 的服务商，空 key 不发请求，直接给出友好提示
+            if (!provider.apiKeyOptional && discoveryKey.isNullOrBlank()) {
                 _modelDiscoveryError.value = "This provider requires an API key to retrieve the model list. Enter an API key before refreshing."
                 _discoveringModels.value = false
                 return@launch
@@ -1642,7 +1639,8 @@ class SettingsViewModel(
 
     fun setActiveModel(id: String) {
         viewModelScope.launch {
-            // 单事务切换唯一激活，避免两步 UPDATE 之间被杀留下 0 激活模型              aiModelDao.activate(id)
+            // 单事务切换唯一激活，避免两步 UPDATE 之间被杀留下 0 激活模型
+            aiModelDao.activate(id)
         }
     }
 
@@ -1795,7 +1793,8 @@ private fun localLoopbackMcpCandidates(): List<DetectedLocalMcpServer> {
             if (loopbackOrAny && port in 1..65535) ports += port
         }
     }
-    // 某些 Android 版本会限制 /proc 可见性；保留常见开发端口作为小范围回退。      if (ports.isEmpty()) ports += listOf(3000, 3001, 4000, 5000, 5173, 8000, 8080, 8787, 9000)
+    // 某些 Android 版本会限制 /proc 可见性；保留常见开发端口作为小范围回退。
+    if (ports.isEmpty()) ports += listOf(3000, 3001, 4000, 5000, 5173, 8000, 8080, 8787, 9000)
 
     return ports.take(32).flatMap { port ->
         listOf("mcp", "sse").map { path ->

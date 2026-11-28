@@ -69,12 +69,20 @@ fun NewFeaturesRoute(
         }
     }
 
+    val pluginController = remember {
+        RemotePluginController(
+            service = org.koin.compose.koinInject(),
+            store = org.koin.compose.koinInject(),
+            scope = scope,
+        )
+    }
     NewFeaturesScreen(
         onBack = onBack,
         backupStatus = status,
         backupBusy = busy,
         onExportBackup = { exporter.launch("ctharness-backup.json") },
         onImportBackup = { importer.launch(arrayOf("application/json", "*/*")) },
+        pluginController = pluginController,
         viewModel = viewModel,
     )
 }
